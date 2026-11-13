@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Backend resources",
+    "description": "Registers any Host-side object with a cancel callback and lists the live resources in a closable panel beside the session title."
+  }
+}
