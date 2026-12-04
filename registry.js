@@ -1,5 +1,5 @@
 /**
- * `@local/backend-resource` — the registry itself, free of Cordis and HTTP so
+ * `@qeggs-dev/dsh-backend-resource` — the registry itself, free of Cordis and HTTP so
  * tests can drive it directly and a Host can reuse it.
  *
  * A "backend resource" is any JavaScript value a plugin keeps alive behind the
@@ -9,7 +9,7 @@
  * state, change notification, and the guarantee that the callback runs at most
  * once per record.
  *
- * @module @local/backend-resource/registry
+ * @module @qeggs-dev/dsh-backend-resource/registry
  */
 
 /** Lifecycle states a resource reports. */

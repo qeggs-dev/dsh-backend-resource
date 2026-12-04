@@ -1,9 +1,27 @@
 {
-  "name": "@local/backend-resource",
+  "name": "@qeggs-dev/dsh-backend-resource",
   "version": "1.0.0",
-  "private": true,
-  "description": "Managed background resources: a Host registry for any JavaScript value plus one cancel callback, with a closable resource list beside the session title.",
   "type": "module",
+  "description": "Managed background resources for DeepSeek Harness: a Host plugin hands over any JavaScript value plus one cancel callback, and the registry owns the id, the lifecycle, and a closable resource list beside the session title.",
+  "license": "MIT",
+  "author": "Qeggs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qeggs-dev/dsh-backend-resource.git"
+  },
+  "bugs": {
+    "url": "https://github.com/qeggs-dev/dsh-backend-resource/issues"
+  },
+  "homepage": "https://github.com/qeggs-dev/dsh-backend-resource#readme",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "resource",
+    "lifecycle",
+    "shutdown",
+    "registry"
+  ],
   "exports": {
     ".": "./index.js",
     "./registry": "./registry.js",
@@ -15,11 +33,18 @@
     "index.js",
     "registry.js",
     "client.js",
+    "lib/*.js",
     "cordis.patch.yml",
     "locale/*.json",
+    "docs",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
+  "scripts": {
+    "test": "node --test --test-isolation=none \"tests/*.test.mjs\"",
+    "dist": "node scripts/build-dist.mjs"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

@@ -1,5 +1,5 @@
 /**
- * `@local/backend-resource` — Client half.
+ * `@qeggs-dev/dsh-backend-resource` — Client half.
  *
  * One compact control beside the session-title actions, shaped like the shipped
  * background-task list: a count chip that appears only while the registry holds
@@ -18,7 +18,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: '@local/backend-resource',
+  id: '@qeggs-dev/dsh-backend-resource',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -115,11 +115,11 @@ window.__ModuleLoader__.load({
       '.br-chevron[data-open="true"]{transform:rotate(180deg)}',
       // The panel is the same material as shipped menus (background-task list,
       // roster menus): the translucent `--dsw-specific-menu` fill, the blur
-      // token that makes that fill read as frost, and the prominent elevation
-      // whose stroke colour follows the theme. A flat alias surface (for
-      // example `--dsw-alias-bg-overlay`) stays mid-grey in both themes and is
-      // why the first version looked wrong in light and dark alike.
-      '.br-panel{position:fixed;z-index:1100;box-sizing:border-box;display:flex;flex-direction:column;padding:4px;border:0;border-radius:12px;background:var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1));backdrop-filter:var(--dsw-menu-backdrop-filter, blur(40px) saturate(150%));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter, blur(40px) saturate(150%));--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent, 0 0 0 .5px rgba(127,127,127,.25), 0 12px 32px rgba(0,0,0,.18));color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.45}',
+      // token that makes that fill read as frost, the panel elevation, and the
+      // hairline border. A flat alias surface (for example
+      // `--dsw-alias-bg-overlay`) stays mid-grey in both themes and is why the
+      // first version looked wrong in light and dark alike.
+      '.br-panel{position:fixed;z-index:1100;box-sizing:border-box;display:flex;flex-direction:column;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1));backdrop-filter:var(--dsw-menu-backdrop-filter, blur(40px) saturate(150%));-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter, blur(40px) saturate(150%));box-shadow:var(--dsw-elevation-panel, 0 0 0 .5px rgba(127,127,127,.25), 0 12px 32px rgba(0,0,0,.18));color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.45}',
       '.br-head{display:flex;align-items:center;gap:6px;padding:4px 2px 4px 6px}',
       '.br-title{font-weight:500;color:var(--dsw-alias-label-primary)}',
       '.br-count{margin-left:auto;color:var(--dsw-alias-label-tertiary);font-size:11px}',
