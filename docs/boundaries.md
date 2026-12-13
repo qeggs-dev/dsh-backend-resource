@@ -21,7 +21,7 @@
 
 ## HTTP 准入
 
-- 读接口先问宿主的 connection 准入：0.3.x 用 `connection.admit(request)`（返回 `{ peer }` 或 `{ rejection }`），0.2.x 用 `connection.requestRejection(request)`（直接返回状态码）。两种都按能力探测，`admit` 优先；本机裸 `curl` 拿不到数据（401/403/503）。connection 服务存在但两个方法都没有时一律 403（fail closed，不能退回 Origin 判断）；只有完全没有 connection 服务的部署才退回 Origin + 进程令牌。
+- 两条路由都声明 `auth: 'required'`。**0.3.x** 由 Web carrier 自己完成浏览器准入（`webserver/authorize`），并把已准入的 Peer 作为 handler 第三参传入——handler 拿到 Peer 就不再问 Connection（`connection.admit()` 在 0.3 会去读插件没注入的 `connection.authentication` 而抛错，等于把 GUI 关在门外）。**0.2.x** 没有 Peer，才按能力探测问 `connection.admit` → 缺则 `connection.requestRejection` → 两者都无或抛错一律 403（fail closed，不能退回 Origin 判断）；只有完全没有 connection 服务的部署才退回 Origin + 进程令牌。
 - 写接口要求本激活期签发的 token（`x-dsh-backend-resource` 头），并拒绝**明确的**外部 `http(s)` Origin；`Origin` 缺失、`null`、以及 `dsh-app:` / `file:` 这类非 http(s) scheme 一律放行——桌面页的请求正是这些形状。
 - token 不是边界：能读 state 的页面本来就有浏览器凭据；token 只防止「同机其它进程拿到 state 后顺手写」。
 

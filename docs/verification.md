@@ -12,7 +12,7 @@ node --test --test-isolation=none "tests/*.test.mjs"
 | --- | --- |
 | `tests/registry.test.mjs` | 注册、id 分配、取消一次、失败可重试、`release`、`update` / `touch`、会话过滤、`cancelAll`、观察者、卸载超时 |
 | `tests/admission.test.mjs` | Origin 准入矩阵、`admit`（0.3.x）/ `requestRejection`（0.2.x）双路径透传与 fail-closed |
-| `tests/routes.test.mjs` | 用假 Web carrier 跑真实 handler：401 / 403 / 200 / 400 / 404 / 405、token、取消与释放 |
+| `tests/routes.test.mjs` | 用假 Web carrier 跑真实 handler：401 / 403 / 200 / 400 / 404 / 405、token、取消与释放、`auth: 'required'` 声明、以及 0.3.x 传入 Peer 时不再二次问 Connection |
 | `tests/manifest.test.mjs` | 包名 = patch 行 name = client loader id、导出的文件都存在、locale 元数据、图标、许可证 |
 | `tests/archive.test.mjs` | 分发包的 tar / zip 写出的字节能被标准格式读回 |
 

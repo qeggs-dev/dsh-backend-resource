@@ -15,10 +15,12 @@ import { createResourceRegistry } from '../registry.js'
  */
 function harness(options = {}) {
   const handlers = new Map()
+  const routes = []
   const scoped = {
     webServer: {
       getOrigin: () => 'http://127.0.0.1:1234',
       register: (route) => {
+        routes.push(route)
         handlers.set(route.path, route.handler)
         return () => handlers.delete(route.path)
       },
@@ -28,7 +30,7 @@ function harness(options = {}) {
   }
   const registry = createResourceRegistry()
   const { token } = installRoutes(scoped, registry)
-  return { registry, token, handlers }
+  return { registry, token, handlers, routes }
 }
 
 /**
@@ -86,14 +88,30 @@ function makeResponse() {
  * @param {object} init - request init.
  * @returns {Promise<object>} the finished response.
  */
-async function call(bed, path, init) {
+async function call(bed, path, init, peer) {
   const handler = bed.handlers.get(path)
   assert.ok(handler, `no handler for ${path}`)
   const response = makeResponse()
-  handler(makeRequest(init), response)
+  handler(makeRequest(init), response, peer)
   await response.ended
   return response
 }
+
+test('routes declare required auth and skip Connection when the carrier admitted', async () => {
+  const bed = harness({
+    connection: {
+      admit: () => {
+        throw new Error('must not be asked twice')
+      },
+    },
+  })
+  assert.equal(bed.routes.length, 2)
+  for (const route of bed.routes) assert.equal(route.auth, 'required')
+
+  const response = await call(bed, STATE_PATH, {}, { id: 'peer-1' })
+  assert.equal(response.status, 200)
+  assert.equal(response.json().ok, true)
+})
 
 test('the state route answers when no Connection service is composed', async () => {
   const bed = harness()
