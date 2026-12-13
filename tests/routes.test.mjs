@@ -129,6 +129,13 @@ test('0.3.x admit(): an admitted Peer lets the state route answer', async () => 
   assert.equal(response.json().ok, true)
 })
 
+test('a Connection service without admission methods fails the read route closed', async () => {
+  const bed = harness({ connection: { createPeer: () => ({}) } })
+  const response = await call(bed, STATE_PATH, {})
+  assert.equal(response.status, 403)
+  assert.equal(response.json().ok, false)
+})
+
 test('a throwing admission check fails closed', async () => {
   const bed = harness({
     connection: {

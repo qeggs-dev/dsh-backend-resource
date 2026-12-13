@@ -41,7 +41,11 @@ test('an unparsable origin is treated as opaque rather than foreign', () => {
 test('requestAdmission is open without a Connection service', () => {
   assert.equal(requestAdmission(undefined, {}), undefined)
   assert.equal(requestAdmission({ get: () => undefined }, {}), undefined)
-  assert.equal(requestAdmission(contextWith({}), {}), undefined)
+})
+
+test('a Connection service with neither admission method fails closed', () => {
+  assert.equal(requestAdmission(contextWith({}), {}), 403)
+  assert.equal(requestAdmission(contextWith({ createPeer: () => ({}) }), {}), 403)
 })
 
 test('0.3.x admit(): a Peer is admitted and a rejection keeps its status', () => {
