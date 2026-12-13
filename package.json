@@ -1,6 +1,6 @@
 {
   "name": "@qeggs-dev/dsh-backend-resource",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Managed background resources for DeepSeek Harness: a Host plugin hands over any JavaScript value plus one cancel callback, and the registry owns the id, the lifecycle, and a closable resource list beside the session title.",
   "license": "MIT",

@@ -115,6 +115,20 @@ test('the state route refuses a request the Web carrier does not admit', async (
   assert.equal(response.json().ok, false)
 })
 
+test('0.3.x admit(): a rejection status reaches the response', async () => {
+  const bed = harness({ connection: { admit: () => ({ rejection: 403 }) } })
+  const response = await call(bed, STATE_PATH, {})
+  assert.equal(response.status, 403)
+  assert.equal(response.json().ok, false)
+})
+
+test('0.3.x admit(): an admitted Peer lets the state route answer', async () => {
+  const bed = harness({ connection: { admit: () => ({ peer: { id: 'peer-1' } }) } })
+  const response = await call(bed, STATE_PATH, {})
+  assert.equal(response.status, 200)
+  assert.equal(response.json().ok, true)
+})
+
 test('a throwing admission check fails closed', async () => {
   const bed = harness({
     connection: {

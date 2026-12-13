@@ -21,7 +21,7 @@
 
 ## HTTP 准入
 
-- 读接口先问宿主的 `connection.requestRejection`：本机裸 `curl` 拿不到数据（401/403）。没有 connection 服务的部署退回 Origin 校验。
+- 读接口先问宿主的 connection 准入：0.3.x 用 `connection.admit(request)`（返回 `{ peer }` 或 `{ rejection }`），0.2.x 用 `connection.requestRejection(request)`（直接返回状态码）。两种都按能力探测，`admit` 优先；本机裸 `curl` 拿不到数据（401/403/503）。没有 connection 服务的部署退回 Origin 校验。
 - 写接口要求本激活期签发的 token（`x-dsh-backend-resource` 头），并拒绝**明确的**外部 `http(s)` Origin；`Origin` 缺失、`null`、以及 `dsh-app:` / `file:` 这类非 http(s) scheme 一律放行——桌面页的请求正是这些形状。
 - token 不是边界：能读 state 的页面本来就有浏览器凭据；token 只防止「同机其它进程拿到 state 后顺手写」。
 
