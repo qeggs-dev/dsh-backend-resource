@@ -8,7 +8,7 @@
 
 <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2f5fc4?style=flat-square"></a>
 <a href="https://github.com/qeggs-dev/dsh-backend-resource"><img alt="DSH plugin" src="https://img.shields.io/badge/DSH-plugin-2f5fc4?style=flat-square"></a>
-<img alt="Version" src="https://img.shields.io/badge/version-1.0.2-informational?style=flat-square">
+<img alt="Version" src="https://img.shields.io/badge/version-1.0.3-informational?style=flat-square">
 
 </div>
 

@@ -7,15 +7,145 @@
  * close its resource (or retry a close that threw); the panel dismisses on
  * outside click, Escape, scroll, or its own close button.
  *
- * The Host owns the only truth. The panel polls `GET /backend-resource/state`
- * (same-origin, no token needed for the read) and posts `POST
- * /backend-resource/cancel` with the token that read returned. Nothing about a
- * held value crosses the wire except its type name, so a socket or a worker
- * never has to be serializable.
+ * The Host owns the only truth. The panel holds one long-poll request on
+ * `GET /backend-resource/events` (same-origin, no token needed for the read);
+ * the Host answers it as soon as this Session's visible resources change (or
+ * after a 25-second heartbeat), then the Client waits again — there is no fixed
+ * poll interval. `POST /backend-resource/cancel` carries the token that the
+ * snapshot returned. Nothing about a held value crosses the wire except its
+ * type name, so a socket or a worker never has to be serializable.
  *
  * The panel is portalled to the document body because the session header is
  * clipped and faded; a fixed panel rendered in place would be cut to a sliver.
  */
+
+/**
+ * Event-driven feed for the Host's resource snapshot.
+ *
+ * The Host holds each request until the Session's visible resource set changes
+ * (or a heartbeat bound expires), so this loop issues another request only
+ * after a snapshot returns. There is no fixed polling interval: the only timers
+ * are one-shot retry delays after a transport failure, scheduled with capped
+ * backoff. Every reconnect starts from the last revision, so the Host answers
+ * at once when anything was missed and the first frame is always a full state.
+ *
+ * @param {object} options - feed configuration.
+ * @param {string} options.sessionId - owning Session id.
+ * @param {string} [options.eventsPath] - long-poll route.
+ * @param {(path: string, init: object) => Promise<object>} [options.fetchImpl] - fetch replacement.
+ * @param {(payload: object) => void} [options.onSnapshot] - receives each changed snapshot.
+ * @param {(error: unknown) => void} [options.onError] - receives transport failures.
+ * @param {(fn: () => void, ms: number) => any} [options.setTimeoutImpl] - one-shot timer scheduler.
+ * @param {(handle: any) => void} [options.clearTimeoutImpl] - cancels a one-shot timer.
+ * @param {Function} [options.AbortControllerImpl] - AbortController replacement.
+ * @returns {{ start: () => void, stop: () => void }} handle; stop is idempotent.
+ */
+function createResourceFeed(options) {
+  const sessionId = String(options.sessionId ?? '')
+  const eventsPath = options.eventsPath ?? '/backend-resource/events'
+  const fetchImpl = options.fetchImpl ?? ((path, init) => fetch(path, init))
+  const onSnapshot = options.onSnapshot ?? (() => {})
+  const onError = options.onError ?? (() => {})
+  const schedule = options.setTimeoutImpl ?? ((fn, ms) => setTimeout(fn, ms))
+  const unschedule = options.clearTimeoutImpl ?? ((handle) => clearTimeout(handle))
+  const Abort = options.AbortControllerImpl ?? AbortController
+  const RETRY_BASE_MS = 1_000
+  const RETRY_MAX_MS = 15_000
+
+  let started = false
+  let stopped = false
+  let controller = null
+  let retryTimer = null
+  let retryResolve = null
+  let revision
+  let lastDelivered = null
+  let failures = 0
+
+  /** URL for the next wait: the last revision tells the Host whether to hold. */
+  function currentUrl() {
+    const query = new URLSearchParams({ session: sessionId })
+    if (revision !== undefined) query.set('rev', String(revision))
+    return `${eventsPath}?${query.toString()}`
+  }
+
+  /** One-shot backoff wait, cancellable by stop(). */
+  function wait(ms) {
+    return new Promise((resolve) => {
+      retryResolve = resolve
+      retryTimer = schedule(() => {
+        retryTimer = null
+        retryResolve = null
+        resolve()
+      }, ms)
+    })
+  }
+
+  async function loop() {
+    while (!stopped) {
+      controller = new Abort()
+      try {
+        const response = await fetchImpl(currentUrl(), { cache: 'no-store', signal: controller.signal })
+        const payload = await response.json().catch(() => null)
+        if (stopped) break
+        if (!response.ok) {
+          throw new Error(payload !== null && typeof payload.error === 'string' ? payload.error : `HTTP ${response.status}`)
+        }
+        if (payload === null || typeof payload !== 'object' || payload.ok !== true) {
+          throw new Error('invalid resource state')
+        }
+        failures = 0
+        revision = payload.revision
+        const key = JSON.stringify({ token: payload.token, resources: payload.resources })
+        if (key !== lastDelivered) {
+          lastDelivered = key
+          onSnapshot(payload)
+        }
+      } catch (error) {
+        if (stopped) break
+        // The next successful snapshot must be delivered even if it equals the
+        // one shown before the failure (the UI dropped its rows on error), and
+        // the reconnect asks for a fresh snapshot: the Host may have been
+        // replaced by a new activation whose revision restarted from zero.
+        lastDelivered = null
+        revision = undefined
+        failures += 1
+        onError(error)
+        await wait(Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.min(failures - 1, 4)))
+      } finally {
+        controller = null
+      }
+    }
+  }
+
+  return {
+    start() {
+      if (started || stopped) return
+      started = true
+      void loop()
+    },
+    stop() {
+      if (stopped) return
+      stopped = true
+      if (controller !== null) {
+        try {
+          controller.abort()
+        } catch {
+          // AbortController is gone with the page.
+        }
+        controller = null
+      }
+      if (retryTimer !== null) {
+        unschedule(retryTimer)
+        retryTimer = null
+      }
+      if (retryResolve !== null) {
+        const resolve = retryResolve
+        retryResolve = null
+        resolve()
+      }
+    },
+  }
+}
 
 window.__ModuleLoader__.load({
   id: '@qeggs-dev/dsh-backend-resource',
@@ -36,14 +166,12 @@ window.__ModuleLoader__.load({
     const NS = 'backend-resource'
 
     /** Host endpoints registered by this package's `index.js`. */
-    const STATE_PATH = '/backend-resource/state'
+    const EVENTS_PATH = '/backend-resource/events'
     const CANCEL_PATH = '/backend-resource/cancel'
     /** Header carrying the token minted for the current Host activation. */
     const TOKEN_HEADER = 'x-dsh-backend-resource'
 
-    /** How often the registry is re-read while the control is mounted. */
-    const POLL_MS = 2_000
-    /** No Host read may hang the control: past this it fails quietly. */
+    /** No Host write may hang the control: past this it fails quietly. */
     const REQUEST_TIMEOUT_MS = 15_000
     /** Panel width, shared by the anchor math and the panel. */
     const MENU_WIDTH = 340
@@ -159,21 +287,6 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Read this Session's visible resources plus globally owned ones.
-     * @param sessionId - owning Session id.
-     * @returns the state payload.
-     */
-    async function readState(sessionId) {
-      const query = new URLSearchParams({ session: sessionId }).toString()
-      const response = await fetch(`${STATE_PATH}?${query}`, { cache: 'no-store', signal: requestSignal() })
-      const payload = await response.json().catch(() => null)
-      if (!response.ok) {
-        throw new Error(payload !== null && typeof payload.error === 'string' ? payload.error : `HTTP ${response.status}`)
-      }
-      return payload ?? {}
-    }
-
-    /**
      * Ask the Host to close or release one resource. A failed close is a normal
      * payload (the row reports it), so only transport errors reject.
      * @param token - token minted for this Host activation.
@@ -260,10 +373,16 @@ window.__ModuleLoader__.load({
       const panelRef = React.useRef(null)
       const chipRef = React.useRef(null)
 
-      const refresh = React.useCallback(() => {
-        if (sessionId.length === 0) return Promise.resolve()
-        return readState(sessionId).then(
-          (payload) => {
+      // The registry also changes when another plugin registers or drops a
+      // resource, so the Host pushes a snapshot whenever this Session's visible
+      // set changes. One held long-poll request replaces the fixed 2 s poll;
+      // a failed read retries through one-shot backoff timers inside the feed.
+      React.useEffect(() => {
+        if (sessionId.length === 0) return undefined
+        const feed = createResourceFeed({
+          sessionId,
+          eventsPath: EVENTS_PATH,
+          onSnapshot: (payload) => {
             setState({
               status: 'ready',
               token: typeof payload.token === 'string' ? payload.token : '',
@@ -271,10 +390,10 @@ window.__ModuleLoader__.load({
               error: null,
             })
           },
-          (error) => {
+          onError: (error) => {
             // A read that fails means the registry cannot be observed: drop the
             // stale rows rather than leaving a chip that closes nothing. The
-            // component renders nothing until a later poll succeeds again.
+            // component renders nothing until a later snapshot succeeds again.
             setState({
               status: 'error',
               token: '',
@@ -282,21 +401,10 @@ window.__ModuleLoader__.load({
               error: messageOf(error),
             })
           },
-        )
+        })
+        feed.start()
+        return () => feed.stop()
       }, [sessionId])
-
-      // The registry also changes when another plugin registers or drops a
-      // resource, so the control polls rather than subscribing to one producer.
-      React.useEffect(() => {
-        if (sessionId.length === 0) return undefined
-        const tick = () => {
-          if (document.visibilityState === 'hidden') return
-          void refresh()
-        }
-        tick()
-        const timer = setInterval(tick, POLL_MS)
-        return () => clearInterval(timer)
-      }, [sessionId, refresh])
 
       // Dismiss on outside click or Escape. Scrolling and resizing do NOT
       // dismiss: the conversation scrolls on every streamed token and every
@@ -409,7 +517,6 @@ window.__ModuleLoader__.load({
         setFailure(null)
         setNow(Date.now())
         setOpen(true)
-        void refresh()
       }
 
       const run = (body) => {
@@ -420,7 +527,6 @@ window.__ModuleLoader__.load({
         requestCancel(state.token, body)
           .then((payload) => {
             if (payload.ok !== true) setFailure(typeof payload.error === 'string' ? payload.error : t('failure.close'))
-            return refresh()
           })
           .catch((error) => setFailure(messageOf(error)))
           .finally(() => setBusyId(''))

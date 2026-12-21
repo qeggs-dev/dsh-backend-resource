@@ -28,14 +28,15 @@
 
 ## 端口与路径
 
-插件不监听端口，只在宿主已有的 Web 服务器上注册两个精确路径：
+插件不监听端口，只在宿主已有的 Web 服务器上注册三个精确路径：
 
 | 端点 | 用途 |
 | --- | --- |
-| `GET /backend-resource/state?session=<id>` | Client 轮询的只读状态；需要浏览器的 DSH 凭据。 |
+| `GET /backend-resource/state?session=<id>` | 一次性全量快照（catch-up / 手工查看）；需要浏览器的 DSH 凭据。 |
+| `GET /backend-resource/events?session=<id>&rev=<n>` | 事件驱动长轮询：`rev` 缺失或落后时立即返回全量快照；等于当前 revision 时挂起，直到本会话可见资源变化或 25 秒心跳。Client 只持有这一条等待请求，没有固定轮询。 |
 | `POST /backend-resource/cancel` | 关闭 / 移除资源；需要 `x-dsh-backend-resource` 头携带本激活期签发的 token。 |
 
-App 激活期变化（插件重装、宿主重启）后 token 会换新；Client 每次读取 state 都会拿到新 token，所以正常轮询下不需要手工处理。
+App 激活期变化（插件重装、宿主重启）后 token 会换新；Client 断线重连后的首个快照会带回新 token，所以不需要手工处理。
 
 ## Client 半
 

@@ -32,7 +32,7 @@ producer registers its first resource.
    admission, and manifest tests must pass.
 2. `plugin_manager` `list_plugins`: a row with patch id `backend-resource` must
    report `fiberPhase: active`.
-3. `GET /backend-resource/state` must answer 401/403 to a bare `curl` on
+3. `GET /backend-resource/state` and `GET /backend-resource/events` must answer 401/403 to a bare `curl` on
    loopback (the Web carrier's browser credential is required) and 200 to the
    GUI's own fetch.
 4. Register one value from a producer plugin (see `docs/usage.md`), open the

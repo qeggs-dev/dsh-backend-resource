@@ -5,17 +5,18 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CANCEL_PATH, STATE_PATH, TOKEN_HEADER, installRoutes } from '../lib/routes.js'
+import { CANCEL_PATH, EVENTS_PATH, STATE_PATH, TOKEN_HEADER, installRoutes } from '../lib/routes.js'
 import { createResourceRegistry } from '../registry.js'
 
 /**
  * Build the fake carrier, a registry, and the installed handlers.
- * @param {{ connection?: object }} [options] - fake Connection service.
+ * @param {{ connection?: object, waitMs?: number }} [options] - fake Connection service and wait bound.
  * @returns {object} the test bed.
  */
 function harness(options = {}) {
   const handlers = new Map()
   const routes = []
+  const cleanups = []
   const scoped = {
     webServer: {
       getOrigin: () => 'http://127.0.0.1:1234',
@@ -25,12 +26,16 @@ function harness(options = {}) {
         return () => handlers.delete(route.path)
       },
     },
-    effect: (effect) => effect(),
+    effect: (effect) => {
+      const cleanup = effect()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+      return cleanup
+    },
     get: (name) => (name === 'connection' ? options.connection : undefined),
   }
   const registry = createResourceRegistry()
-  const { token } = installRoutes(scoped, registry)
-  return { registry, token, handlers, routes }
+  const { token } = installRoutes(scoped, registry, options.waitMs === undefined ? {} : { waitMs: options.waitMs })
+  return { registry, token, handlers, routes, cleanups }
 }
 
 /**
@@ -40,15 +45,28 @@ function harness(options = {}) {
  */
 function makeRequest(init = {}) {
   const chunks = init.body === undefined ? [] : [Buffer.from(init.body)]
-  return {
+  const listeners = new Map()
+  const request = {
     method: init.method ?? 'GET',
     url: init.url ?? STATE_PATH,
     headers: init.headers ?? {},
-    resume() {},
+    // Node emits IncomingMessage 'close' as soon as resume() completes an empty
+    // GET body; mirror that so a waiter must not depend on req 'close'.
+    resume() {
+      setImmediate(() => request.emit('close'))
+    },
+    on(event, listener) {
+      if (!listeners.has(event)) listeners.set(event, new Set())
+      listeners.get(event).add(listener)
+    },
+    emit(event) {
+      for (const listener of listeners.get(event) ?? []) listener()
+    },
     async *[Symbol.asyncIterator]() {
       for (const chunk of chunks) yield chunk
     },
   }
+  return request
 }
 
 /**
@@ -57,11 +75,13 @@ function makeRequest(init = {}) {
  */
 function makeResponse() {
   let markEnded
+  const listeners = new Map()
   const response = {
     status: 0,
     headers: {},
     body: '',
     headersSent: false,
+    writableEnded: false,
     writeHead(status, headers) {
       response.status = status
       response.headers = headers ?? {}
@@ -69,7 +89,15 @@ function makeResponse() {
     },
     end(data) {
       if (data !== undefined) response.body = String(data)
+      response.writableEnded = true
       markEnded()
+    },
+    on(event, listener) {
+      if (!listeners.has(event)) listeners.set(event, new Set())
+      listeners.get(event).add(listener)
+    },
+    emit(event) {
+      for (const listener of listeners.get(event) ?? []) listener()
     },
     json() {
       return JSON.parse(response.body)
@@ -105,7 +133,7 @@ test('routes declare required auth and skip Connection when the carrier admitted
       },
     },
   })
-  assert.equal(bed.routes.length, 2)
+  assert.equal(bed.routes.length, 3)
   for (const route of bed.routes) assert.equal(route.auth, 'required')
 
   const response = await call(bed, STATE_PATH, {}, { id: 'peer-1' })
@@ -268,4 +296,124 @@ test('release stops tracking without running the cancel callback', async () => {
   assert.equal(response.status, 200)
   assert.deepEqual(response.json(), { ok: true, released: true })
   assert.equal(cancelled, 0)
+})
+
+/** Let queued promise continuations run. */
+const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+/**
+ * Start one long-poll request without waiting for its response.
+ * @param {object} bed - harness result.
+ * @param {string} url - request URL.
+ * @returns {{ request: object, response: object }} the live exchange.
+ */
+function openEvents(bed, url) {
+  const request = makeRequest({ url })
+  const response = makeResponse()
+  bed.handlers.get(EVENTS_PATH)(request, response)
+  return { request, response }
+}
+
+test('events: an absent or stale rev returns the full snapshot at once', async () => {
+  const bed = harness()
+  const handle = bed.registry.register({ label: 'socket', value: {} })
+
+  const first = await call(bed, EVENTS_PATH, { url: `${EVENTS_PATH}?session=s1` })
+  assert.equal(first.status, 200)
+  assert.equal(first.json().resources.length, 1)
+  assert.equal(first.json().revision, bed.registry.revision)
+
+  bed.registry.register({ label: 'timer', value: {} })
+  const stale = await call(bed, EVENTS_PATH, { url: `${EVENTS_PATH}?session=s1&rev=0` })
+  assert.equal(stale.status, 200)
+  assert.equal(stale.json().resources.length, 2)
+
+  bed.registry.cancel(handle.id).catch(() => {})
+})
+
+test('events: a current rev is held until this Session\'s visible set changes', async () => {
+  const bed = harness({ waitMs: 5_000 })
+  const { request, response } = openEvents(bed, `${EVENTS_PATH}?session=s1&rev=${bed.registry.revision}`)
+  await settle()
+  assert.equal(response.writableEnded, false)
+
+  bed.registry.register({ label: 'mine', value: {}, sessionId: 's1' })
+  await response.ended
+  assert.equal(response.status, 200)
+  const payload = response.json()
+  assert.equal(payload.resources.length, 1)
+  assert.equal(payload.resources[0].label, 'mine')
+  assert.equal(payload.revision, bed.registry.revision)
+  request.emit('close')
+})
+
+test('events: a change invisible to this Session leaves the waiter parked', async () => {
+  const bed = harness({ waitMs: 5_000 })
+  const { response } = openEvents(bed, `${EVENTS_PATH}?session=s1&rev=${bed.registry.revision}`)
+  await settle()
+
+  bed.registry.register({ label: 'other', value: {}, sessionId: 's2' })
+  await settle()
+  assert.equal(response.writableEnded, false)
+
+  bed.registry.register({ label: 'mine', value: {}, sessionId: 's1' })
+  await response.ended
+  assert.equal(response.json().resources.length, 1)
+})
+
+test('events: the heartbeat bound returns the current snapshot', async () => {
+  const bed = harness({ waitMs: 15 })
+  const response = await call(bed, EVENTS_PATH, { url: `${EVENTS_PATH}?session=s1&rev=${bed.registry.revision}` })
+  assert.equal(response.status, 200)
+  assert.equal(response.json().ok, true)
+  assert.equal(response.json().resources.length, 0)
+})
+
+test('events: a disconnected waiter is released and never written to later', async () => {
+  const bed = harness({ waitMs: 5_000 })
+  const { response } = openEvents(bed, `${EVENTS_PATH}?session=s1&rev=${bed.registry.revision}`)
+  await settle()
+
+  // The response close is the disconnect: release the waiter and its timer.
+  response.emit('close')
+  bed.registry.register({ label: 'mine', value: {}, sessionId: 's1' })
+  await settle()
+  assert.equal(response.writableEnded, false)
+})
+
+test('events: a completed request body close is not treated as a disconnect', async () => {
+  const bed = harness({ waitMs: 5_000 })
+  const { request, response } = openEvents(bed, `${EVENTS_PATH}?session=s1&rev=${bed.registry.revision}`)
+  await settle()
+  // Node's IncomingMessage 'close' fires once the GET body completes; the
+  // parked request must still wake on a real resource change.
+  request.emit('close')
+  await settle()
+  bed.registry.register({ label: 'mine', value: {}, sessionId: 's1' })
+  await response.ended
+  assert.equal(response.status, 200)
+  assert.equal(response.json().resources.length, 1)
+})
+
+test('events: admission and origin checks match the state route', async () => {
+  const denied = harness({ connection: { requestRejection: () => 401 } })
+  const rejected = await call(denied, EVENTS_PATH, { url: EVENTS_PATH })
+  assert.equal(rejected.status, 401)
+
+  const foreign = harness()
+  const crossOrigin = await call(foreign, EVENTS_PATH, { url: EVENTS_PATH, headers: { origin: 'http://evil.example' } })
+  assert.equal(crossOrigin.status, 403)
+
+  const carrier = harness({ connection: { admit: () => ({ rejection: 403 }) } })
+  const refused = await call(carrier, EVENTS_PATH, { url: EVENTS_PATH })
+  assert.equal(refused.status, 403)
+})
+
+test('events: plugin teardown ends held waiters instead of leaking them', async () => {
+  const bed = harness({ waitMs: 5_000 })
+  const { response } = openEvents(bed, `${EVENTS_PATH}?session=s1&rev=${bed.registry.revision}`)
+  await settle()
+  for (const cleanup of bed.cleanups) cleanup()
+  await response.ended
+  assert.equal(response.status, 503)
 })
